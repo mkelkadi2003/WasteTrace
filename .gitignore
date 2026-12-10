@@ -1,0 +1,42 @@
+# dependencies
+/node_modules
+/.pnpm-store
+/.pnpm-cache
+/.pnpm-state
+/.npm-cache
+/.pnpm-home
+/.localappdata
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+
+# production
+/build
+
+# local environment
+.env
+.env*
+!.env.example
+
+# testing / screenshots
+/coverage
+/.artifacts
+
+# misc
+.DS_Store
+*.pem
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+
+# deployment
+.vercel
