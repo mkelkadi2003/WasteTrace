@@ -3,9 +3,13 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { seedDatabase } from "@/lib/server/seed";
 
+// On Vercel (and other serverless hosts) the deployment is read-only; only /tmp is writable.
+// The database there is ephemeral: it is recreated and re-seeded whenever a new instance starts.
 export const DATA_DIR = process.env.WT_DATA_DIR
   ? path.resolve(/*turbopackIgnore: true*/ process.env.WT_DATA_DIR)
-  : path.join(/*turbopackIgnore: true*/ process.cwd(), "data");
+  : process.env.VERCEL
+    ? "/tmp/wastetrace"
+    : path.join(/*turbopackIgnore: true*/ process.cwd(), "data");
 export const UPLOAD_DIR = path.join(/*turbopackIgnore: true*/ DATA_DIR, "uploads");
 
 const SCHEMA = `
