@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Eye,
   EyeOff,
+  Loader2,
   LockKeyhole,
   Mail,
   Phone,
@@ -14,8 +15,9 @@ import {
   UserRound,
 } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
-import { DemoNotice, FormNotice } from "@/components/auth/DemoNotice";
+import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { registerAction } from "@/app/actions/auth";
+import { FormNotice } from "@/components/auth/DemoNotice";
 import { Field } from "@/components/auth/Field";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -30,7 +32,6 @@ type Values = {
   confirmPassword: string;
 };
 type Errors = Partial<Record<keyof Values | "terms", string>>;
-type Notice = { tone: "success" | "info"; title: string; message: string } | null;
 
 const roles: {
   key: SignupRole;
@@ -51,6 +52,7 @@ function passwordChecks(password: string) {
 }
 
 export function RegisterForm() {
+  const [state, formAction, pending] = useActionState(registerAction, null);
   const [role, setRole] = useState<SignupRole>("citizen");
   const [values, setValues] = useState<Values>({
     fullName: "",
@@ -60,7 +62,6 @@ export function RegisterForm() {
     confirmPassword: "",
   });
   const [errors, setErrors] = useState<Errors>({});
-  const [notice, setNotice] = useState<Notice>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [terms, setTerms] = useState(false);
@@ -103,16 +104,12 @@ export function RegisterForm() {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setNotice(null);
     if (!validate()) return;
-
-    const selectedRole = roles.find((item) => item.key === role)?.label;
-    setNotice({
-      tone: "success",
-      title: "تم التحقق من بيانات الحساب",
-      message: `الدور المختار: ${selectedRole}. لم يُنشأ الحساب بعد لأن قاعدة البيانات والمصادقة تُنفذان في المرحلة الثانية.`,
-    });
+    const data = new FormData(event.currentTarget);
+    startTransition(() => formAction(data));
   };
+
+  const serverErrors: Errors = state?.errors ?? {};
 
   return (
     <div className="animate-rise rounded-[2rem] border border-forest/8 bg-white p-6 shadow-[0_30px_80px_-60px_rgba(18,59,42,0.55)] sm:p-8">
@@ -132,11 +129,8 @@ export function RegisterForm() {
         اختر دورك، ثم أدخل بياناتك الأساسية للانضمام إلى المنصة.
       </p>
 
-      <div className="mt-5">
-        <DemoNotice />
-      </div>
-
       <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
+        <input type="hidden" name="role" value={role} />
         <fieldset>
           <legend className="mb-2 text-[0.8rem] font-bold text-forest">نوع الحساب</legend>
           <div className="grid grid-cols-3 gap-2">
@@ -195,7 +189,7 @@ export function RegisterForm() {
             placeholder="مثال: سارة أحمد"
             value={values.fullName}
             onChange={(event) => setValue("fullName", event.target.value)}
-            error={errors.fullName}
+            error={errors.fullName ?? serverErrors.fullName}
           />
           <Field
             label="رقم الهاتف"
@@ -207,7 +201,7 @@ export function RegisterForm() {
             placeholder="+20 1X XXX XXXX"
             value={values.phone}
             onChange={(event) => setValue("phone", event.target.value)}
-            error={errors.phone}
+            error={errors.phone ?? serverErrors.phone}
             optional
           />
         </div>
@@ -222,7 +216,7 @@ export function RegisterForm() {
           placeholder="name@example.com"
           value={values.email}
           onChange={(event) => setValue("email", event.target.value)}
-          error={errors.email}
+          error={errors.email ?? serverErrors.email}
         />
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -237,7 +231,7 @@ export function RegisterForm() {
               placeholder="••••••••"
               value={values.password}
               onChange={(event) => setValue("password", event.target.value)}
-              error={errors.password}
+              error={errors.password ?? serverErrors.password}
               endAdornment={
                 <button
                   type="button"
@@ -285,7 +279,7 @@ export function RegisterForm() {
             placeholder="••••••••"
             value={values.confirmPassword}
             onChange={(event) => setValue("confirmPassword", event.target.value)}
-            error={errors.confirmPassword}
+            error={errors.confirmPassword ?? serverErrors.confirmPassword}
             endAdornment={
               <button
                 type="button"
@@ -303,6 +297,7 @@ export function RegisterForm() {
           <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-forest/8 bg-mist/40 px-3.5 py-3">
             <input
               type="checkbox"
+              name="terms"
               checked={terms}
               onChange={(event) => {
                 setTerms(event.target.checked);
@@ -311,30 +306,36 @@ export function RegisterForm() {
               className="mt-0.5 size-4 shrink-0 rounded border-forest/20 accent-forest"
             />
             <span className="text-[0.72rem] leading-6 text-forest/60">
-              أوافق على استخدام بياناتي لتشغيل المنصة ومتابعة البلاغات، وأفهم أن هذه واجهة
-              تجريبية في المرحلة الأولى.
+              أوافق على استخدام بياناتي لتشغيل المنصة ومتابعة البلاغات وفق سياسة الاستخدام.
             </span>
           </label>
-          {errors.terms ? (
-            <p className="mt-1.5 text-[0.62rem] font-semibold text-red-600">{errors.terms}</p>
+          {errors.terms ?? serverErrors.terms ? (
+            <p className="mt-1.5 text-[0.62rem] font-semibold text-red-600">{errors.terms ?? serverErrors.terms}</p>
           ) : null}
         </div>
 
-        {notice ? (
-          <FormNotice tone={notice.tone} title={notice.title}>
-            {notice.message}
+        {role !== "citizen" ? (
+          <FormNotice tone="info" title="يتطلب تفعيلًا من الإدارة">
+            حسابات {role === "center" ? "مراكز التدوير" : "الجهات المختصة"} تُراجع قبل تفعيلها. يمكنك الدخول فورًا ومتابعة
+            حالة الطلب، وسيصلك إشعار عند التفعيل.
+          </FormNotice>
+        ) : null}
+        {state?.message ? (
+          <FormNotice tone="error" title="تعذّر إنشاء الحساب">
+            {state.message}
           </FormNotice>
         ) : null}
 
-        <Button type="submit" size="lg" className="w-full">
-          إنشاء الحساب
-          <ArrowLeft className="size-4" />
+        <Button type="submit" size="lg" className="w-full" disabled={pending}>
+          {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+          {pending ? "جارٍ إنشاء الحساب..." : "إنشاء الحساب"}
+          {pending ? null : <ArrowLeft className="size-4" />}
         </Button>
       </form>
 
       <div className="mt-5 flex items-start gap-2 border-t border-forest/8 pt-4 text-[0.68rem] leading-6 text-muted">
         <ShieldCheck className="mt-1 size-4 shrink-0 text-emerald-brand" />
-        لن تُرسل البيانات إلى أي خادم في هذه المرحلة، ولن تُحفظ في متصفحك.
+        تُحفظ كلمة المرور مشفّرة (scrypt)، ولا تُشارك بياناتك مع أي جهة خارج المنصة.
       </div>
 
       <p className="mt-4 text-center text-[0.8rem] text-muted">

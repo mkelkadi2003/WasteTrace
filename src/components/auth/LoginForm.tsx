@@ -1,20 +1,22 @@
 "use client";
 
-import { ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, Loader2, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
-import { DemoNotice, FormNotice } from "@/components/auth/DemoNotice";
+import { startTransition, useActionState, useState, type FormEvent } from "react";
+import { loginAction } from "@/app/actions/auth";
+import { DemoAccounts, FormNotice, type DemoAccount } from "@/components/auth/DemoNotice";
 import { Field } from "@/components/auth/Field";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 
 type Values = { email: string; password: string };
 type Errors = Partial<Record<keyof Values, string>>;
-type Notice = { tone: "success" | "info"; title: string; message: string } | null;
+type Notice = { tone: "success" | "info" | "error"; title: string; message: string } | null;
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-export function LoginForm() {
+export function LoginForm({ next = "", demoAccounts = [] }: { next?: string; demoAccounts?: DemoAccount[] }) {
+  const [state, formAction, pending] = useActionState(loginAction, null);
   const [values, setValues] = useState<Values>({ email: "", password: "" });
   const [errors, setErrors] = useState<Errors>({});
   const [notice, setNotice] = useState<Notice>(null);
@@ -31,7 +33,6 @@ export function LoginForm() {
     if (!values.email.trim()) next.email = "أدخل البريد الإلكتروني.";
     else if (!emailPattern.test(values.email.trim())) next.email = "صيغة البريد الإلكتروني غير صحيحة.";
     if (!values.password) next.password = "أدخل كلمة المرور.";
-    else if (values.password.length < 8) next.password = "كلمة المرور تتكون من 8 أحرف على الأقل.";
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -40,13 +41,14 @@ export function LoginForm() {
     event.preventDefault();
     setNotice(null);
     if (!validate()) return;
+    const data = new FormData(event.currentTarget);
+    startTransition(() => formAction(data));
+  };
 
-    setNotice({
-      tone: "success",
-      title: "تم التحقق من الحقول بنجاح",
-      message:
-        "لم يتم تسجيل الدخول لأن نظام الحسابات لم يُربط بعد. هذه واجهة المرحلة الأولى، والمصادقة الحقيقية ستُضاف في المرحلة الثانية.",
-    });
+  const serverErrors = state?.errors ?? {};
+  const fillDemo = (email: string, password: string) => {
+    setValues({ email, password });
+    setErrors({});
   };
 
   return (
@@ -67,11 +69,14 @@ export function LoginForm() {
         ادخل إلى مساحتك لمتابعة البلاغات والتقارير والاستلامات.
       </p>
 
-      <div className="mt-5">
-        <DemoNotice />
-      </div>
+      {demoAccounts.length ? (
+        <div className="mt-5">
+          <DemoAccounts accounts={demoAccounts} onPick={fillDemo} />
+        </div>
+      ) : null}
 
       <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
+        <input type="hidden" name="next" value={next} />
         <Field
           label="البريد الإلكتروني"
           icon={Mail}
@@ -82,7 +87,7 @@ export function LoginForm() {
           placeholder="name@example.com"
           value={values.email}
           onChange={(event) => setValue("email", event.target.value)}
-          error={errors.email}
+          error={errors.email ?? serverErrors.email}
         />
 
         <Field
@@ -95,7 +100,7 @@ export function LoginForm() {
           placeholder="••••••••"
           value={values.password}
           onChange={(event) => setValue("password", event.target.value)}
-          error={errors.password}
+          error={errors.password ?? serverErrors.password}
           endAdornment={
             <button
               type="button"
@@ -112,6 +117,7 @@ export function LoginForm() {
           <label className="flex cursor-pointer items-center gap-2 text-[0.78rem] font-semibold text-forest/65">
             <input
               type="checkbox"
+              name="remember"
               checked={remember}
               onChange={(event) => setRemember(event.target.checked)}
               className="size-4 rounded border-forest/20 accent-forest"
@@ -125,7 +131,7 @@ export function LoginForm() {
                 tone: "info",
                 title: "استعادة كلمة المرور",
                 message:
-                  "ستتوفر استعادة الحساب مع نظام المصادقة في المرحلة الثانية. لا تُرسل أي بيانات حقيقية في هذه الواجهة التجريبية.",
+                  "تواصل مع إدارة المنصة لإعادة تعيين كلمة المرور. بعد الدخول يمكنك تغييرها من «الملف الشخصي».",
               })
             }
             className="text-[0.76rem] font-bold text-forest/55 underline-offset-4 transition-colors hover:text-forest hover:underline"
@@ -134,21 +140,27 @@ export function LoginForm() {
           </button>
         </div>
 
+        {state?.message ? (
+          <FormNotice tone="error" title="تعذّر تسجيل الدخول">
+            {state.message}
+          </FormNotice>
+        ) : null}
         {notice ? (
           <FormNotice tone={notice.tone} title={notice.title}>
             {notice.message}
           </FormNotice>
         ) : null}
 
-        <Button type="submit" size="lg" className="w-full">
-          تسجيل الدخول
-          <ArrowLeft className="size-4" />
+        <Button type="submit" size="lg" className="w-full" disabled={pending}>
+          {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+          {pending ? "جارٍ تسجيل الدخول..." : "تسجيل الدخول"}
+          {pending ? null : <ArrowLeft className="size-4" />}
         </Button>
       </form>
 
       <div className="mt-5 flex items-center gap-2 border-t border-forest/8 pt-4 text-[0.68rem] leading-6 text-muted">
         <ShieldCheck className="size-4 shrink-0 text-emerald-brand" />
-        التحقق من الصلاحيات يتم على الخادم عند تفعيل المصادقة، وليس في الواجهة فقط.
+        جلستك محمية بملف تعريف آمن، والتحقق من الصلاحيات يتم على الخادم مع كل إجراء.
       </div>
 
       <p className="mt-4 text-center text-[0.8rem] text-muted">

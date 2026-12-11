@@ -5,6 +5,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     workerThreads: true,
+    serverActions: {
+      // Report photos are up to 4 MB.
+      bodySizeLimit: "5mb",
+    },
   },
 };
 
