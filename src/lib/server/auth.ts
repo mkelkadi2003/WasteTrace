@@ -1,9 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import type { Role, UserStatus } from "@/lib/domain";
-import { getDb, nowIso } from "@/lib/server/db";
+import { DATA_DIR, getDb } from "@/lib/server/db";
 
 export const SESSION_COOKIE = "wt_session";
 const SESSION_DAYS = 30;
@@ -29,10 +31,6 @@ type UserRow = {
   created_at: string;
 };
 
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
-
 export function toSessionUser(row: UserRow): SessionUser {
   return {
     id: row.id,
@@ -45,63 +43,111 @@ export function toSessionUser(row: UserRow): SessionUser {
   };
 }
 
-/** Creates a session for `userId` and sets the session cookie. Call only from a Server Action. */
-export async function createSession(userId: number, remember: boolean) {
-  const token = randomBytes(32).toString("base64url");
+/*
+ * Sessions are stateless signed cookies (HMAC-SHA256), so any server instance can verify them
+ * without a shared session table — required on serverless hosts such as Vercel, where every
+ * instance has its own copy of the database. The token carries a fingerprint of the user's
+ * password hash: changing the password invalidates every other session. Suspension is enforced
+ * on each request by re-reading the user's status.
+ */
+type SessionPayload = { u: number; e: number; r: 0 | 1; f: string };
+
+let cachedSecret: Buffer | undefined;
+function sessionSecret(): Buffer {
+  if (cachedSecret) return cachedSecret;
+  const fromEnv = process.env.WT_SESSION_SECRET;
+  if (fromEnv && fromEnv.length >= 32) {
+    cachedSecret = Buffer.from(fromEnv, "utf8");
+  } else if (process.env.VERCEL) {
+    throw new Error("WT_SESSION_SECRET is missing or shorter than 32 characters. Add it in Vercel → Settings → Environment Variables.");
+  } else {
+    // Local: generate once and keep it next to the database so sessions survive restarts.
+    const file = path.join(/*turbopackIgnore: true*/ DATA_DIR, "session-secret");
+    try {
+      cachedSecret = Buffer.from(readFileSync(file, "utf8").trim(), "base64url");
+    } catch {
+      mkdirSync(DATA_DIR, { recursive: true });
+      cachedSecret = randomBytes(32);
+      writeFileSync(file, cachedSecret.toString("base64url"), { mode: 0o600 });
+    }
+  }
+  return cachedSecret;
+}
+
+function sign(data: string): string {
+  return createHmac("sha256", sessionSecret()).update(data).digest("base64url");
+}
+
+function passwordFingerprint(userId: number): string | null {
+  const row = getDb().prepare("SELECT password_hash FROM users WHERE id = ?").get(userId) as
+    | { password_hash: string }
+    | undefined;
+  return row ? createHash("sha256").update(row.password_hash).digest("base64url").slice(0, 16) : null;
+}
+
+function readToken(token: string): SessionPayload | null {
+  const [data, signature] = token.split(".");
+  if (!data || !signature) return null;
+  const expected = Buffer.from(sign(data));
+  const actual = Buffer.from(signature);
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as SessionPayload;
+    return typeof payload.u === "number" && payload.e > Date.now() ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeSessionCookie(userId: number, remember: boolean, expiresAt?: number) {
+  const fingerprint = passwordFingerprint(userId);
+  if (!fingerprint) return;
   const lifetimeMs = remember ? SESSION_DAYS * 86_400_000 : SHORT_SESSION_HOURS * 3_600_000;
-  const expires = new Date(Date.now() + lifetimeMs);
-  const db = getDb();
-  db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(nowIso());
-  db.prepare("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)").run(
-    hashToken(token),
-    userId,
-    expires.toISOString(),
-  );
+  const expires = expiresAt ?? Date.now() + lifetimeMs;
+  const payload: SessionPayload = { u: userId, e: expires, r: remember ? 1 : 0, f: fingerprint };
+  const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
 
   const store = await cookies();
-  store.set(SESSION_COOKIE, token, {
+  store.set(SESSION_COOKIE, `${data}.${sign(data)}`, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    ...(remember ? { expires } : {}),
+    ...(remember ? { expires: new Date(expires) } : {}),
   });
 }
 
-/** Deletes the current session and its cookie. Call only from a Server Action. */
+/** Creates a session for `userId` and sets the session cookie. Call only from a Server Action. */
+export async function createSession(userId: number, remember: boolean) {
+  await writeSessionCookie(userId, remember);
+}
+
+/**
+ * Re-signs the current session after a password change (which invalidates every other
+ * session through the password fingerprint). Call only from a Server Action.
+ */
+export async function renewSession(userId: number) {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const payload = token ? readToken(token) : null;
+  if (payload && payload.u === userId) await writeSessionCookie(userId, payload.r === 1, payload.e);
+  else await writeSessionCookie(userId, false);
+}
+
+/** Deletes the session cookie. Call only from a Server Action. */
 export async function destroySession() {
-  const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
-  if (token) getDb().prepare("DELETE FROM sessions WHERE id = ?").run(hashToken(token));
-  store.delete(SESSION_COOKIE);
-}
-
-/** Removes every session of a user (e.g. after suspension or a password change). */
-export function revokeUserSessions(userId: number, exceptToken?: string) {
-  const db = getDb();
-  if (exceptToken) {
-    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?").run(userId, hashToken(exceptToken));
-  } else {
-    db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
-  }
-}
-
-export async function currentSessionToken(): Promise<string | undefined> {
-  return (await cookies()).get(SESSION_COOKIE)?.value;
+  (await cookies()).delete(SESSION_COOKIE);
 }
 
 /** The signed-in user for this request, or null. Memoised per request. */
 export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token) return null;
+  const payload = token ? readToken(token) : null;
+  if (!payload) return null;
   const row = getDb()
-    .prepare(
-      `SELECT u.id, u.name, u.email, u.phone, u.role, u.status, u.created_at
-       FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.id = ? AND s.expires_at > ?`,
-    )
-    .get(hashToken(token), nowIso()) as UserRow | undefined;
+    .prepare("SELECT id, name, email, phone, role, status, created_at, password_hash FROM users WHERE id = ?")
+    .get(payload.u) as (UserRow & { password_hash: string }) | undefined;
   if (!row || row.status === "suspended") return null;
+  if (createHash("sha256").update(row.password_hash).digest("base64url").slice(0, 16) !== payload.f) return null;
   return toSessionUser(row);
 });
 

@@ -44,7 +44,7 @@ export function seedDatabase(db: DatabaseSync) {
       phone: string | null = null,
       createdAt = daysAgo(40),
       password = DEMO_PASSWORD,
-    ) => Number(insertUser.run(name, email, phone, hashPassword(password), role, status, createdAt).lastInsertRowid);
+    ) => Number(insertUser.run(name, email, phone, hashPassword(password, email), role, status, createdAt).lastInsertRowid);
 
     const adminId = addUser("مدير المنصة", adminEmail, "admin", "active", null, daysAgo(60), adminPassword);
 

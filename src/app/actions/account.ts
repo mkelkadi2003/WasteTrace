@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { USER_STATUSES, WASTE_TYPES, type UserStatus, type WasteType } from "@/lib/domain";
-import { AuthError, assertRole, currentSessionToken, revokeUserSessions } from "@/lib/server/auth";
+import { AuthError, assertRole, renewSession } from "@/lib/server/auth";
 import { getCenterById, getCenterByUserId, setCenterVerified, updateCenter } from "@/lib/server/centers";
 import { markAllRead, markRead, notify } from "@/lib/server/notifications";
 import { checkPassword, getUserById, setPassword, setUserStatus, updateProfile } from "@/lib/server/users";
@@ -44,7 +44,7 @@ export async function changePasswordAction(_prev: FormState, formData: FormData)
     if (confirm !== next) errors.confirmPassword = "كلمتا المرور غير متطابقتين.";
     if (Object.keys(errors).length) return { errors };
     setPassword(user.id, next);
-    revokeUserSessions(user.id, await currentSessionToken());
+    await renewSession(user.id);
     return { ok: true, message: "تم تغيير كلمة المرور وتسجيل الخروج من الأجهزة الأخرى." };
   } catch (error) {
     return failure(error);
@@ -103,7 +103,7 @@ export async function setUserStatusAction(formData: FormData) {
   if (!target || target.role === "admin") return;
 
   setUserStatus(id, status);
-  if (status === "suspended") revokeUserSessions(id);
+  // A suspended user is signed out on their next request: getCurrentUser rejects suspended accounts.
   if (status === "active") {
     notify(id, "تم تفعيل حسابك", "يمكنك الآن استخدام جميع أدوات مساحتك في WasteTrace.", "/dashboard");
     // Activating a center account also verifies its center so it can receive matches.
