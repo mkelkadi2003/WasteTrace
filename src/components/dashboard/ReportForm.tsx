@@ -1,15 +1,26 @@
 "use client";
 
-import { Camera, Loader2, Send, Trash2 } from "lucide-react";
+import { Camera, Eye, FileCheck2, Loader2, Lock, Send, Sparkles, Trash2, UserCheck } from "lucide-react";
 import { useActionState, useEffect, useRef, useState, startTransition, type FormEvent } from "react";
 import { createReportAction } from "@/app/actions/reports";
-import { LocationPicker } from "@/components/dashboard/LocationPicker";
+import { LocationPicker, type Place } from "@/components/dashboard/LocationPicker";
 import { Alert, Card, FieldError, inputClass, labelClass, textareaClass } from "@/components/dashboard/ui";
-import { CAIRO_AREAS, WASTE_TYPES, wasteTypeLabels } from "@/lib/domain";
+import { CAIRO_AREAS, WASTE_TYPES, wasteTypeLabels, type WasteType } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import { parseNumber } from "@/lib/validation";
+import type { AiLabel, AiPrediction } from "@/lib/waste-classifier";
 
 const MAX_BYTES = 4 * 1024 * 1024;
+/** Below this the suggestion is shown but not applied. */
+const CONFIDENT = 0.5;
+
+const aiLabel = (label: AiLabel) => (label === "none" ? "لا توجد مخلفات واضحة" : wasteTypeLabels[label]);
+
+type AiState =
+  | { state: "idle" }
+  | { state: "running"; firstLoad: boolean }
+  | { state: "done"; prediction: AiPrediction; autoPicked: boolean }
+  | { state: "failed" };
 
 export function ReportForm({ field }: { field: boolean }) {
   const [state, formAction, pending] = useActionState(createReportAction, null);
@@ -18,16 +29,55 @@ export function ReportForm({ field }: { field: boolean }) {
   const [source, setSource] = useState<"estimate" | "measured">(field ? "measured" : "estimate");
   const [preview, setPreview] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [ai, setAi] = useState<AiState>({ state: "idle" });
+  const aiRun = useRef(0);
+  const modelReady = useRef(false);
 
   const errors = { ...(state?.errors ?? {}), ...clientErrors };
   const values = state?.values ?? {};
+  const [area, setArea] = useState(values.area ?? "");
+  const [address, setAddress] = useState(values.address ?? "");
+
+  // Every location the user picks fills the area and address; they can still edit both.
+  const onPlace = (place: Place) => {
+    if (place.area) setArea(place.area);
+    setAddress(place.address);
+    setClientErrors((e) => ({ ...e, area: "", location: "" }));
+  };
 
   useEffect(() => () => {
     if (preview) URL.revokeObjectURL(preview);
   }, [preview]);
 
+  const selectedType = wasteType || values.wasteType || "";
+
+  // Runs the experimental classifier on the device. If no type is chosen yet and the model is
+  // confident, its suggestion is selected; the user can always change it.
+  const analyze = async (file: File) => {
+    const run = ++aiRun.current;
+    setAi({ state: "running", firstLoad: !modelReady.current });
+    try {
+      const { classifyWaste } = await import("@/lib/waste-classifier");
+      const prediction = await classifyWaste(file);
+      modelReady.current = true;
+      if (run !== aiRun.current) return;
+      const top = prediction[0];
+      const autoPick = !selectedType && top.label !== "none" && top.probability >= CONFIDENT;
+      if (autoPick) {
+        setWasteType(top.label);
+        setClientErrors((e) => ({ ...e, wasteType: "" }));
+      }
+      setAi({ state: "done", prediction, autoPicked: autoPick });
+    } catch (error) {
+      console.error("waste classifier", error);
+      if (run === aiRun.current) setAi({ state: "failed" });
+    }
+  };
+
   const onImage = (file: File | undefined) => {
     setClientErrors((e) => ({ ...e, image: "" }));
+    aiRun.current++;
+    setAi({ state: "idle" });
     if (!file) {
       setPreview(null);
       return;
@@ -43,10 +93,13 @@ export function ReportForm({ field }: { field: boolean }) {
       return;
     }
     setPreview(URL.createObjectURL(file));
+    void analyze(file);
   };
 
   const clearImage = () => {
     if (fileRef.current) fileRef.current.value = "";
+    aiRun.current++;
+    setAi({ state: "idle" });
     setPreview(null);
   };
 
@@ -96,7 +149,7 @@ export function ReportForm({ field }: { field: boolean }) {
             <legend className={labelClass}>نوع المخلفات</legend>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-invalid={Boolean(errors.wasteType)}>
               {WASTE_TYPES.map((type) => {
-                const checked = (wasteType || values.wasteType) === type;
+                const checked = selectedType === type;
                 return (
                   <label
                     key={type}
@@ -109,7 +162,7 @@ export function ReportForm({ field }: { field: boolean }) {
                       type="radio"
                       name="wasteType"
                       value={type}
-                      defaultChecked={values.wasteType === type}
+                      checked={checked}
                       onChange={() => setWasteType(type)}
                       className="sr-only"
                     />
@@ -198,6 +251,7 @@ export function ReportForm({ field }: { field: boolean }) {
             invalid={Boolean(errors.location)}
             describedBy={errors.location ? "location-error" : undefined}
             defaultValue={values.lat && values.lng ? { lat: Number(values.lat), lng: Number(values.lng) } : null}
+            onPlace={onPlace}
           />
           <FieldError id="location-error" message={errors.location} />
           <div className="grid gap-4 sm:grid-cols-2">
@@ -207,7 +261,8 @@ export function ReportForm({ field }: { field: boolean }) {
                 id="area"
                 name="area"
                 list="areas"
-                defaultValue={values.area}
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
                 placeholder="اختر أو اكتب"
                 className={inputClass}
                 aria-invalid={Boolean(errors.area)}
@@ -223,7 +278,15 @@ export function ReportForm({ field }: { field: boolean }) {
               <label htmlFor="address" className={labelClass}>
                 علامة مميزة / عنوان <span className="font-medium text-muted">(اختياري)</span>
               </label>
-              <input id="address" name="address" defaultValue={values.address} placeholder="مثال: أمام بوابة المدرسة" className={inputClass} />
+              <input
+                id="address"
+                name="address"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                maxLength={200}
+                placeholder="مثال: أمام بوابة المدرسة"
+                className={inputClass}
+              />
             </div>
           </div>
         </Card>
@@ -265,6 +328,60 @@ export function ReportForm({ field }: { field: boolean }) {
             />
           </label>
           <FieldError message={errors.image} />
+          {ai.state === "done" ? (
+            <>
+              <input type="hidden" name="aiType" value={ai.prediction[0].label} />
+              <input type="hidden" name="aiConfidence" value={ai.prediction[0].probability.toFixed(3)} />
+            </>
+          ) : null}
+          <AiSuggestion
+            ai={ai}
+            selected={selectedType}
+            onUse={(type) => {
+              setWasteType(type);
+              setClientErrors((e) => ({ ...e, wasteType: "" }));
+            }}
+          />
+          <details className="group mt-3 rounded-xl bg-forest-50/70 px-3 py-2.5 text-[0.68rem] leading-6 text-forest/75">
+            <summary className="cursor-pointer list-none font-extrabold text-forest marker:hidden">
+              <span className="inline-flex items-center gap-1.5">
+                <Eye className="size-3.5 text-emerald-brand" />
+                ماذا يحدث للصورة بعد رفعها؟
+                <span className="text-forest/40 group-open:hidden">(اضغط للشرح)</span>
+              </span>
+            </summary>
+            <ol className="mt-2 space-y-2">
+              <li className="flex gap-2">
+                <FileCheck2 className="mt-1 size-3.5 shrink-0 text-emerald-brand" />
+                <span>
+                  <b>فحص الملف:</b> يقرأ الخادم أول بايتات الملف نفسه (وليس اسمه أو امتداده) ليتأكد أنه صورة JPG أو PNG أو
+                  WEBP حقيقية وأقل من 4 ميجابايت. أي ملف آخر يُرفض حتى لو غُيّر امتداده.
+                </span>
+              </li>
+              <li className="flex gap-2">
+                <Lock className="mt-1 size-3.5 shrink-0 text-emerald-brand" />
+                <span>
+                  <b>حفظ خاص:</b> تُحفظ باسم عشوائي، ولا تظهر إلا لك وللجهة المختصة والإدارة ومركز التدوير المرتبط بالبلاغ. لا
+                  يوجد رابط عام لها.
+                </span>
+              </li>
+              <li className="flex gap-2">
+                <Sparkles className="mt-1 size-3.5 shrink-0 text-emerald-brand" />
+                <span>
+                  <b>اقتراح النوع (تجريبي):</b> نموذج ذكاء اصطناعي صغير يعمل <b>على جهازك أنت</b> يقارن الصورة بأوصاف
+                  أنواع المخلفات ويقترح الأقرب مع نسبة الثقة. الصورة لا تُرسل لأي خدمة خارجية لهذا الغرض. الاقتراح
+                  يظهر للجهة المختصة بجانب اختيارك، والوزن لا يُستنتج من الصورة.
+                </span>
+              </li>
+              <li className="flex gap-2">
+                <UserCheck className="mt-1 size-3.5 shrink-0 text-emerald-brand" />
+                <span>
+                  <b>مراجعة بشرية:</b> موظف الجهة المختصة يفتح الصورة ليتأكد من وجود المخلفات ونوعها قبل اعتماد
+                  البلاغ. القرار النهائي له وليس للنموذج.
+                </span>
+              </li>
+            </ol>
+          </details>
         </Card>
 
         <Card bodyClassName="space-y-3 p-4 sm:p-5">
@@ -291,3 +408,84 @@ export function ReportForm({ field }: { field: boolean }) {
   );
 }
 
+function AiSuggestion({
+  ai,
+  selected,
+  onUse,
+}: {
+  ai: AiState;
+  selected: string;
+  onUse: (type: WasteType) => void;
+}) {
+  if (ai.state === "idle") return null;
+
+  if (ai.state === "running") {
+    return (
+      <p aria-live="polite" className="mt-3 flex items-start gap-2 rounded-xl bg-fresh-soft/50 px-3 py-2.5 text-[0.7rem] leading-6 text-forest">
+        <Loader2 className="mt-1 size-3.5 shrink-0 animate-spin text-emerald-brand" />
+        <span>
+          جارٍ تحليل الصورة على جهازك...
+          {ai.firstLoad ? <span className="block text-forest/55">أول مرة فقط: تحميل النموذج (حوالي 25 ميجابايت).</span> : null}
+        </span>
+      </p>
+    );
+  }
+
+  if (ai.state === "failed") {
+    return (
+      <p aria-live="polite" className="mt-3 rounded-xl bg-amber-50 px-3 py-2.5 text-[0.7rem] leading-6 text-amber-800">
+        تعذّر تشغيل تحليل الصورة على هذا الجهاز. اختر نوع المخلفات بنفسك.
+      </p>
+    );
+  }
+
+  const top = ai.prediction[0];
+  const confident = top.probability >= CONFIDENT;
+  const differs = top.label !== "none" && selected !== top.label;
+
+  return (
+    <div aria-live="polite" className="mt-3 rounded-xl border border-emerald-brand/20 bg-fresh-soft/40 p-3">
+      <p className="flex items-center gap-1.5 text-[0.72rem] font-extrabold text-forest">
+        <Sparkles className="size-3.5 text-emerald-brand" />
+        اقتراح الذكاء الاصطناعي
+        <span className="rounded-full bg-amber-100 px-1.5 text-[0.58rem] font-bold text-amber-800">تجريبي</span>
+      </p>
+      <ul className="mt-2 space-y-1.5">
+        {ai.prediction.slice(0, 3).map((p) => (
+          <li key={p.label} className="text-[0.66rem] text-forest">
+            <span className="flex justify-between gap-2">
+              <span className="font-bold">{aiLabel(p.label)}</span>
+              <span dir="ltr" className="font-mono text-forest/60">{Math.round(p.probability * 100)}%</span>
+            </span>
+            <span className="mt-0.5 block h-1.5 overflow-hidden rounded-full bg-white">
+              <span
+                className={cn("block h-full rounded-full", p === top ? "bg-emerald-brand" : "bg-forest/25")}
+                style={{ width: `${Math.max(2, p.probability * 100)}%` }}
+              />
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[0.66rem] leading-6 text-forest/70">
+        {top.label === "none"
+          ? "لا يبدو أن الصورة تحتوي مخلفات واضحة. تأكد أن الصورة للمكان الصحيح."
+          : !confident
+            ? "النموذج غير متأكد من هذه الصورة. اختر النوع الأقرب بنفسك."
+            : ai.autoPicked
+              ? `تم اختيار «${aiLabel(top.label)}» تلقائيًا. غيّره من «نوع المخلفات» إن كان خطأ.`
+              : differs
+                ? `اخترت نوعًا مختلفًا عن اقتراح النموذج. اختيارك هو المعتمد.`
+                : "يتفق الاقتراح مع اختيارك."}
+      </p>
+      {differs && top.label !== "none" ? (
+        <button
+          type="button"
+          onClick={() => onUse(top.label as WasteType)}
+          className="mt-1.5 rounded-lg bg-white px-2.5 py-1 text-[0.66rem] font-bold text-forest shadow-sm hover:bg-forest hover:text-white"
+        >
+          استخدم «{aiLabel(top.label)}»
+        </button>
+      ) : null}
+    </div>
+  );
+}

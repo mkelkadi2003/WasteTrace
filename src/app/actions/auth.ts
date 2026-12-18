@@ -38,6 +38,12 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   const user = findUserByEmail(email);
   const valid = verifyPassword(password, user?.password_hash ?? DUMMY_HASH) && Boolean(user);
   if (!user || !valid) {
+    // Keep the lockout table bounded: drop expired entries before it can grow without limit.
+    if (attempts.size > 10_000) {
+      const now = Date.now();
+      for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
+      if (attempts.size > 10_000) attempts.clear();
+    }
     const current = lock && lock.until > Date.now() ? lock.count : 0;
     attempts.set(email, { count: current + 1, until: Date.now() + LOCK_MS });
     return { message: "البريد الإلكتروني أو كلمة المرور غير صحيحة.", values };

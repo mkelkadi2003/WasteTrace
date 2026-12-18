@@ -43,3 +43,6 @@ Thumbs.db
 
 # local database and uploads
 /data
+
+# ONNX Runtime files, copied from node_modules by scripts/copy-ort.mjs
+/public/ort

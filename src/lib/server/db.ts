@@ -113,8 +113,17 @@ function open(): DatabaseSync {
   const db = new DatabaseSync(path.join(/*turbopackIgnore: true*/ DATA_DIR, "wastetrace.db"));
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  migrate(db);
   seedDatabase(db);
   return db;
+}
+
+/** Adds columns introduced after the first release to existing databases. */
+function migrate(db: DatabaseSync) {
+  const columns = (db.prepare("PRAGMA table_info(reports)").all() as { name: string }[]).map((c) => c.name);
+  // Experimental photo classifier: its top suggestion when the report was filed.
+  if (!columns.includes("ai_type")) db.exec("ALTER TABLE reports ADD COLUMN ai_type TEXT");
+  if (!columns.includes("ai_confidence")) db.exec("ALTER TABLE reports ADD COLUMN ai_confidence REAL");
 }
 
 /** Returns the process-wide database connection (reused across hot reloads in dev). */

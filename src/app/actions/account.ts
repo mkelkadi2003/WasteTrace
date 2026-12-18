@@ -69,7 +69,9 @@ export async function updateCenterAction(_prev: FormState, formData: FormData): 
     const errors: Record<string, string> = {};
     if (name.length < 3) errors.name = "اسم المركز قصير جدًا.";
     if (radiusKm == null || radiusKm < 1 || radiusKm > 100) errors.radiusKm = "النطاق بين 1 و100 كم.";
-    if (lat == null || lng == null) errors.location = "حدّد موقع المركز على الخريطة.";
+    if (lat == null || lng == null || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      errors.location = "حدّد موقع المركز على الخريطة.";
+    }
     if (materials.length === 0) errors.materials = "اختر مادة واحدة على الأقل.";
     if (Object.keys(errors).length) return { errors };
 

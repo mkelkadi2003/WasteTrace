@@ -29,6 +29,9 @@ export type Report = {
   area: string;
   address: string;
   image: string | null;
+  /** The in-browser classifier's suggestion for the photo ("none": no waste seen), if it ran. */
+  aiType: WasteType | "none" | null;
+  aiConfidence: number | null;
   status: ReportStatus;
   reporterId: number;
   reporterName: string;
@@ -66,6 +69,8 @@ type Row = {
   area: string;
   address: string;
   image: string | null;
+  ai_type: WasteType | "none" | null;
+  ai_confidence: number | null;
   status: ReportStatus;
   reporter_id: number;
   reporter_name: string;
@@ -97,6 +102,8 @@ function toReport(r: Row): Report {
     area: r.area,
     address: r.address,
     image: r.image,
+    aiType: r.ai_type,
+    aiConfidence: r.ai_confidence,
     status: r.status,
     reporterId: r.reporter_id,
     reporterName: r.reporter_name,
@@ -109,6 +116,8 @@ function toReport(r: Row): Report {
 
 /** SQL condition limiting reports to what `user` may see. */
 export function scope(user: SessionUser): { sql: string; params: (string | number)[] } {
+  // Anyone can register as an authority or center; until an admin activates the account it sees no reports.
+  if (user.status !== "active") return { sql: "0 = 1", params: [] };
   switch (user.role) {
     case "admin":
     case "authority":
@@ -258,6 +267,8 @@ export type NewReportInput = {
   area: string;
   address: string;
   image: string | null;
+  aiType: WasteType | "none" | null;
+  aiConfidence: number | null;
 };
 
 export function createReport(user: SessionUser, input: NewReportInput): string {
@@ -272,8 +283,8 @@ export function createReport(user: SessionUser, input: NewReportInput): string {
     const result = db
       .prepare(
         `INSERT INTO reports (kind, title, description, waste_type, quantity_kg, quantity_source, measurement_note,
-          lat, lng, area, address, image, status, reporter_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          lat, lng, area, address, image, ai_type, ai_confidence, status, reporter_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         kind,
@@ -288,6 +299,8 @@ export function createReport(user: SessionUser, input: NewReportInput): string {
         input.area,
         input.address,
         input.image,
+        input.image ? input.aiType : null,
+        input.image ? input.aiConfidence : null,
         status,
         user.id,
         now,

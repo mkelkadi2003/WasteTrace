@@ -104,6 +104,7 @@ export function CenterProfileForm({
 }) {
   const [state, action, pending] = useActionState(updateCenterAction, null);
   const [radius, setRadius] = useState(center.radiusKm);
+  const [address, setAddress] = useState(center.address);
   return (
     <form onSubmit={keepValues(action)} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -114,7 +115,14 @@ export function CenterProfileForm({
         </div>
         <div>
           <label htmlFor="center-address" className={labelClass}>العنوان</label>
-          <input id="center-address" name="address" defaultValue={center.address} className={inputClass} />
+          <input
+            id="center-address"
+            name="address"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            maxLength={200}
+            className={inputClass}
+          />
         </div>
       </div>
 
@@ -154,7 +162,10 @@ export function CenterProfileForm({
 
       <div>
         <p className={labelClass}>موقع المركز</p>
-        <LocationPicker defaultValue={{ lat: center.lat, lng: center.lng }} radiusKm={radius} invalid={Boolean(state?.errors?.location)} />
+        <LocationPicker defaultValue={{ lat: center.lat, lng: center.lng }} radiusKm={radius}
+          invalid={Boolean(state?.errors?.location)}
+          onPlace={(place) => setAddress([place.address, place.area].filter(Boolean).join("، ") || place.label)}
+        />
         <FieldError message={state?.errors?.location} />
       </div>
 

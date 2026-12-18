@@ -96,8 +96,8 @@ export function Capabilities() {
               </div>
 
               <p className="mt-3 max-w-sm text-[0.85rem] leading-7 text-white/50">
-                قد يقترح النظام نوع المخلفات من الصورة لمساعدة المستخدم. الاقتراح ليس
-                قرارًا نهائيًا، ولا يقدّر الوزن مطلقًا.
+                يقترح النظام نوع المخلفات من الصورة بنموذج ذكاء اصطناعي صغير يعمل على جهاز
+                المستخدم نفسه. الاقتراح ليس قرارًا نهائيًا، ولا يقدّر الوزن مطلقًا.
               </p>
 
               <div className="mt-5 rounded-2xl border border-white/10 bg-forest-900/60 p-4">
@@ -126,8 +126,8 @@ export function Capabilities() {
                   </div>
                 </div>
                 <p className="mt-3 border-t border-white/8 pt-3 text-[0.65rem] leading-6 text-white/35">
-                  نتيجة تجريبية لعرض التصميم، وليست مخرجات نموذج ذكاء اصطناعي حقيقي في
-                  هذه المرحلة.
+                  مثال توضيحي. النموذج الفعلي (MobileCLIP) يعمل داخل نموذج البلاغ في المتصفح، ولا
+                  تُرسل الصورة لأي خدمة خارجية لتحليلها.
                 </p>
               </div>
 

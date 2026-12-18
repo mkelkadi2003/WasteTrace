@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, MapPin, Recycle, Scale, UserRound } from "lucide-react";
+import { ArrowRight, CalendarDays, MapPin, Recycle, Scale, Sparkles, UserRound } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -126,10 +126,27 @@ export default async function ReportDetailPage({
           <Card title="بيانات البلاغ" bodyClassName="p-4 sm:p-5">
             <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
               {report.image ? (
-                <a href={`/api/uploads/${report.image}`} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-forest/8">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- authenticated upload route */}
-                  <img src={`/api/uploads/${report.image}`} alt={`صورة البلاغ ${report.code}`} className="h-56 w-full object-cover" />
-                </a>
+                <div className="space-y-2">
+                  <a href={`/api/uploads/${report.image}`} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-forest/8">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- authenticated upload route */}
+                    <img src={`/api/uploads/${report.image}`} alt={`صورة البلاغ ${report.code}`} className="h-56 w-full object-cover" />
+                  </a>
+                  {report.aiType ? (
+                    <p className="flex items-start gap-1.5 rounded-lg bg-fresh-soft/50 px-2.5 py-2 text-[0.68rem] leading-5 text-forest">
+                      <Sparkles className="mt-0.5 size-3.5 shrink-0 text-emerald-brand" />
+                      <span>
+                        <b>اقتراح الذكاء الاصطناعي (تجريبي):</b>{" "}
+                        {report.aiType === "none" ? "لا توجد مخلفات واضحة" : wasteTypeLabels[report.aiType]}
+                        {report.aiConfidence != null ? ` · ${Math.round(report.aiConfidence * 100)}%` : ""}
+                        <span className={cn("block font-bold", report.aiType === report.wasteType ? "text-emerald-brand" : "text-amber-700")}>
+                          {report.aiType === report.wasteType
+                            ? "يطابق النوع الذي اختاره المُبلِّغ"
+                            : "يختلف عن النوع الذي اختاره المُبلِّغ. راجع الصورة"}
+                        </span>
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
               <dl className={cn("space-y-3", !report.image && "md:col-span-2 md:grid md:grid-cols-2 md:gap-3 md:space-y-0")}>
                 {facts.map(({ icon: Icon, label, value }) => (

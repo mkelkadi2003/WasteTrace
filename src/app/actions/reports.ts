@@ -60,6 +60,11 @@ export async function createReportAction(_prev: FormState, formData: FormData): 
     const file = formData.get("image");
     if (file instanceof File && file.size > 0) image = await saveImage(file);
 
+    // Suggestion from the experimental classifier in the browser. It is informational only.
+    const aiRaw = str(formData, "aiType", 30);
+    const aiType = aiRaw === "none" || isWasteType(aiRaw) ? aiRaw : null;
+    const aiConfidence = parseNumber(str(formData, "aiConfidence", 10));
+
     code = createReport(user, {
       title,
       description,
@@ -72,6 +77,8 @@ export async function createReportAction(_prev: FormState, formData: FormData): 
       area,
       address,
       image,
+      aiType,
+      aiConfidence: aiType && aiConfidence != null && aiConfidence >= 0 && aiConfidence <= 1 ? aiConfidence : null,
     });
   } catch (error) {
     return failure(error);

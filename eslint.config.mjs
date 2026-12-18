@@ -17,6 +17,7 @@ const eslintConfig = defineConfig([
     ".pnpm-home/**",
     ".npm-cache/**",
     ".localappdata/**",
+    "public/ort/**",
   ]),
 ]);
 

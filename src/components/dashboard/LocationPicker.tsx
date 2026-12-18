@@ -2,28 +2,35 @@
 
 import "leaflet/dist/leaflet.css";
 import type { Circle, Map as LeafletMap, Marker } from "leaflet";
-import { LocateFixed, MapPin } from "lucide-react";
+import { Loader2, LocateFixed, MapPin, Navigation } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { TILE_ATTRIBUTION, TILE_URL } from "@/components/dashboard/ReportsMap";
 import { DEFAULT_CENTER } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 
 type Point = { lat: number; lng: number };
+export type Place = { area: string; address: string; label: string };
 
 const PIN_HTML =
   '<div style="width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#123b2a;border:3px solid #a3d977;box-shadow:0 6px 14px rgba(18,59,42,.4)"></div>';
 
-/** Map input: click (or use the device location) to choose a point. Submits hidden `lat` / `lng` fields. */
+/**
+ * Map input: click, drag the pin or use the device location to choose a point. Submits hidden
+ * `lat` / `lng` fields. Each point the user picks is looked up (reverse geocoding) and passed to
+ * `onPlace`, so the form can fill in the area and address.
+ */
 export function LocationPicker({
   defaultValue,
   radiusKm,
   invalid,
   describedBy,
+  onPlace,
 }: {
   defaultValue?: Point | null;
   radiusKm?: number;
   invalid?: boolean;
   describedBy?: string;
+  onPlace?: (place: Place) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
@@ -34,8 +41,37 @@ export function LocationPicker({
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
   const initial = useRef(defaultValue ?? null);
+  const [picked, setPicked] = useState<Point | null>(null);
+  const [lookup, setLookup] = useState<{ state: "idle" | "loading" | "done" | "failed"; label?: string }>({ state: "idle" });
+  const onPlaceRef = useRef(onPlace);
 
-  const placeRef = useRef<(p: Point, pan?: boolean) => void>(() => {});
+  const placeRef = useRef<(p: Point, pan?: boolean, fromUser?: boolean) => void>(() => {});
+
+  useEffect(() => {
+    onPlaceRef.current = onPlace;
+  }, [onPlace]);
+
+  // Look up the address of each point the user picks (not the initial one, to keep saved addresses).
+  useEffect(() => {
+    if (!picked) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLookup({ state: "loading" });
+      try {
+        const res = await fetch(`/api/geocode?lat=${picked.lat}&lng=${picked.lng}`, { signal: controller.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const place = (await res.json()) as Place;
+        setLookup({ state: "done", label: place.label });
+        onPlaceRef.current?.(place);
+      } catch {
+        if (!controller.signal.aborted) setLookup({ state: "failed" });
+      }
+    }, 450);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [picked]);
 
   useEffect(() => {
     radiusRef.current = radiusKm;
@@ -50,7 +86,7 @@ export function LocationPicker({
       L.tileLayer(TILE_URL, { attribution: TILE_ATTRIBUTION, maxZoom: 19 }).addTo(map);
       mapRef.current = map;
 
-      placeRef.current = (p, pan = false) => {
+      placeRef.current = (p, pan = false, fromUser = false) => {
         const latlng = L.latLng(p.lat, p.lng);
         if (!markerRef.current) {
           markerRef.current = L.marker(latlng, {
@@ -59,7 +95,7 @@ export function LocationPicker({
           }).addTo(map);
           markerRef.current.on("dragend", () => {
             const ll = markerRef.current!.getLatLng();
-            placeRef.current({ lat: ll.lat, lng: ll.lng });
+            placeRef.current({ lat: ll.lat, lng: ll.lng }, false, true);
           });
         } else {
           markerRef.current.setLatLng(latlng);
@@ -80,11 +116,13 @@ export function LocationPicker({
           }
         }
         if (pan) map.setView(latlng, Math.max(map.getZoom(), 14));
-        setPoint({ lat: Number(p.lat.toFixed(6)), lng: Number(p.lng.toFixed(6)) });
+        const rounded = { lat: Number(p.lat.toFixed(6)), lng: Number(p.lng.toFixed(6)) };
+        setPoint(rounded);
+        if (fromUser) setPicked(rounded);
       };
 
       if (initial.current) placeRef.current(initial.current);
-      map.on("click", (event) => placeRef.current({ lat: event.latlng.lat, lng: event.latlng.lng }));
+      map.on("click", (event) => placeRef.current({ lat: event.latlng.lat, lng: event.latlng.lng }, false, true));
     });
     return () => {
       cancelled = true;
@@ -109,7 +147,7 @@ export function LocationPicker({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        placeRef.current({ lat: pos.coords.latitude, lng: pos.coords.longitude }, true);
+        placeRef.current({ lat: pos.coords.latitude, lng: pos.coords.longitude }, true, true);
       },
       () => {
         setLocating(false);
@@ -154,6 +192,31 @@ export function LocationPicker({
           {locating ? "جارٍ تحديد الموقع..." : "استخدم موقعي الحالي"}
         </button>
       </div>
+      {onPlace && lookup.state !== "idle" ? (
+        <p
+          aria-live="polite"
+          className={cn(
+            "mt-2 flex items-start gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.68rem] leading-5",
+            lookup.state === "failed" ? "bg-amber-50 text-amber-800" : "bg-fresh-soft/60 text-forest",
+          )}
+        >
+          {lookup.state === "loading" ? (
+            <>
+              <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+              جارٍ قراءة العنوان من الموقع...
+            </>
+          ) : lookup.state === "done" ? (
+            <>
+              <Navigation className="mt-0.5 size-3.5 shrink-0 text-emerald-brand" />
+              <span>
+                <b>تم ملء العنوان تلقائيًا:</b> {lookup.label}. راجعه وعدّله إن لزم.
+              </span>
+            </>
+          ) : (
+            "تعذّرت قراءة العنوان تلقائيًا — اكتب المنطقة والعنوان يدويًا."
+          )}
+        </p>
+      ) : null}
       {geoError ? <p className="mt-1 text-[0.68rem] font-semibold text-amber-700">{geoError}</p> : null}
     </div>
   );
